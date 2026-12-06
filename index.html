@@ -6,7 +6,7 @@
 <title>BRICK 動画クリッパー</title>
 <!-- ============================================================
      BRICK 動画クリッパー
-     最終更新日時: 2026-09-07 20:48 JST
+     最終更新日時: 2026-12-04 13:50 JST
      ------------------------------------------------------------
      2026-08-22: Firebase Auth + Firestoreによるサポーター登録確認の
      ガードを追加。未ログイン/未登録のユーザーは自動的に
@@ -597,6 +597,37 @@
        安全策として両保存処理に残してあるが、通常はもう使われない。構文チェック・
        重複id・`$()`参照の整合性も再確認済み。実機での見え方（実際のAndroid端末で
        撮影した動画から正しい日時が読み取れるか）は次回確認予定。
+
+     2026-12-04: 再生速度の切り替え機能を追加し、設定した速度で動画を保存する
+     仕様に変更（v18）。ユーザーからの要望：(1) 再生速度を切り替えるボタンを追加、
+     (2) 切替ボタンは2倍速ボタンの代わりにする（2倍速ボタンは削除）、(3) 設定した
+     速度で動画を保存する。
+     ・2倍速のON/OFFボタン（動画右下のspeedBtn・全画面時のfsSpeedBtn）を、現在の
+       速度を文字で表示する「再生速度」ボタンに置き換えた（「等速」「2倍速」等）。
+       押すと動画の中央に速度の選択メニュー（#speedMenu: 0.25/0.5/0.75/等速/1.25/
+       1.5/2倍速）が開き、選ぶとすぐ反映される。メニューはvideoWrap内に置いている
+       ため、全画面表示中（videoWrap配下しか描画されない）でも表示される。
+       メニューの外をタップすると閉じる。等速以外のときはボタンをハイライト表示。
+     ・2倍速専用だった is2xSpeed フラグは廃止し、playbackSpeed（数値）に統一。
+       プレビューは playbackRate に加え defaultPlaybackRate も設定するように
+       した（video.load() で playbackRate が既定値に戻る仕様のため。従来はタブ
+       切り替え時の reviveClipEditorVideo() で2倍速が解除されていた不具合も
+       これで同時に解消）。
+     ・保存（通常保存/Nice/Fun）は、抽出用の extractVideo を設定した速度で再生
+       しながら録画する方式に変更（extractClip()にrate引数を追加）。たとえば
+       10秒の範囲を2倍速で保存すると5秒の動画、0.5倍速なら20秒のスロー動画になる。
+       音声も同じ速度で記録される（ブラウザ標準で音程は保たれる）。
+       抽出にかかる時間は「範囲の長さ÷速度」になるため、経過時間による打ち切りの
+       保険（MAX_ELAPSED）と長尺確認ダイアログの秒数も速度で割って計算するように
+       した。進捗バーも壁時計ではなく実際の再生位置から計算するようにした
+       （速度によらず正しい％が出るように）。
+     ・ファイル名には速度情報を付けない（ユーザーの指定により、速度に関係なく
+       従来どおりの命名規則のまま）。静止画も変更なし。
+     ・「保存先設定」画面の「ファイル名のルール」の説明文が、v17で撮影日時ベースに
+       変えた後も「元の動画ファイル名」のままだったため、実際の仕様に合わせて修正。
+     ・全画面時のスペーサー（#stepRowSpacer）は、速度ボタンの表示幅が速度によって
+       変わっても再生ボタン群の中央ぞろいが崩れないよう、速度ボタンとスペーサーの
+       双方に同じ最小幅（.fs-speed-btn）を指定した。
      ============================================================ -->
 <style>
   :root {
@@ -732,6 +763,32 @@
   .overlay-icon-btn-bottom { top: auto; bottom: 8px; }
   .overlay-icon-btn-left { left: 8px; right: auto; }
   .overlay-icon-btn.active-toggle { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+  /* [v18] 再生速度ボタン（旧2倍速ボタン）。現在の速度を文字で表示するため横長のピル型にする */
+  #speedBtn {
+    width: auto; min-width: 32px; padding: 0 10px; border-radius: 16px;
+    font-size: 11px; font-weight: 800; white-space: nowrap; font-variant-numeric: tabular-nums;
+  }
+
+  /* [v18] 再生速度の選択メニュー（動画の中央に表示）。videoWrap内に置いているため
+     全画面表示中も表示される */
+  .speed-menu {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    display: none; flex-wrap: wrap; justify-content: center; gap: 6px;
+    width: max-content; max-width: 92%;
+    background: rgba(10,12,16,.86); border: 1px solid rgba(255,255,255,.15);
+    padding: 10px 12px; border-radius: 16px; z-index: 8;
+    box-shadow: 0 6px 24px rgba(0,0,0,.55);
+  }
+  .speed-menu.show { display: flex; }
+  .speed-menu-title { width: 100%; text-align: center; font-size: 12px; font-weight: 700; color: var(--text); }
+  .speed-menu-note { width: 100%; text-align: center; font-size: 10.5px; color: var(--text-dim); }
+  .speed-opt {
+    min-width: 54px; padding: 8px 6px; border-radius: 10px;
+    border: 1px solid var(--border); background: var(--card-2); color: var(--text);
+    font-size: 12.5px; font-weight: 700; cursor: pointer; white-space: nowrap;
+  }
+  .speed-opt.selected { background: var(--accent); border-color: var(--accent); color: #fff; }
 
   /* 全画面表示トグル（アイコンは通常時=拡大、全画面時=縮小に自動で切り替わる） */
   #fullscreenBtn .ic-compress { display: none; }
@@ -878,6 +935,9 @@
   #fsControlPanel #fsSpeedBtn.active-toggle {
     background: rgba(47,111,237,.65); border-color: var(--accent); color: #fff;
   }
+  /* [v18] 速度ボタンは表示文字（等速/0.25倍速など）で幅が変わるため、左側の
+     スペーサー（#stepRowSpacer）と同じ最小幅に揃えて中央ぞろいが崩れないようにする */
+  #fsControlPanel .step-row .fs-speed-btn { min-width: 92px; padding-left: 10px; padding-right: 10px; }
 
   /* トリムバーは「帯」ではなく「線」に近い、できるだけ主張を抑えた見た目にする。
      つまみ・再生位置線・開始終了の可動域(緑〜オレンジのグラデーション帯)は
@@ -1185,9 +1245,10 @@
             <button type="button" class="overlay-icon-btn" id="reselectBtn" title="動画を選び直す" aria-label="動画を選び直す">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 15.3-6.4L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15.3 6.4L3 16"/><path d="M3 21v-5h5"/></svg>
             </button>
-            <button type="button" class="overlay-icon-btn overlay-icon-btn-bottom" id="speedBtn" title="2倍速" aria-label="2倍速">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 4 13 12 5 20"/><polyline points="12 4 20 12 12 20"/></svg>
-            </button>
+            <!-- [v18] 再生速度ボタン（旧2倍速ボタン）。押すと#speedMenuが開く -->
+            <button type="button" class="overlay-icon-btn overlay-icon-btn-bottom" id="speedBtn" title="再生速度" aria-label="再生速度" aria-haspopup="true">等速</button>
+            <!-- [v18] 再生速度の選択メニュー（中身はJSで生成） -->
+            <div class="speed-menu" id="speedMenu" role="menu" aria-label="再生速度"></div>
             <button type="button" class="overlay-icon-btn overlay-icon-btn-bottom overlay-icon-btn-left" id="fullscreenBtn" title="全画面表示" aria-label="全画面表示">
               <svg class="ic-expand" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
               <svg class="ic-compress" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v3a2 2 0 0 1-2 2H4"/><path d="M15 3v3a2 2 0 0 0 2 2h3"/><path d="M9 21v-3a2 2 0 0 0-2-2H4"/><path d="M15 21v-3a2 2 0 0 1 2-2h3"/></svg>
@@ -1210,7 +1271,7 @@
                  （#stepRowSpacer）を置き、左右の余白を釣り合わせることで
                  再生ボタン群を画面（行）全体の真ん中に見せている
                  （見えない・押せないダミーボタンで幅を合わせる方式）。 -->
-            <div class="btn secondary fs-speed-btn fs-only" id="stepRowSpacer" aria-hidden="true">倍速</div>
+            <div class="btn secondary fs-speed-btn fs-only" id="stepRowSpacer" aria-hidden="true">0.25倍速</div>
             <div class="step-row-main">
               <button type="button" class="icon-btn icon-btn-outline-start" id="jumpStartBtn" title="開始位置へ移動" aria-label="開始位置へ移動">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21V4"/><path d="M4 4h13l-3 4 3 4H4"/></svg>
@@ -1246,7 +1307,7 @@
                  行の右端へ独立して配置する。通常表示では .fs-only により非表示。
                  アイコンでは「押した意味」が伝わりにくいため、テキストラベル
                  「倍速」に変更（アイコン→テキストの変更依頼） -->
-            <button type="button" class="btn secondary fs-speed-btn fs-only" id="fsSpeedBtn" title="倍速" aria-label="倍速">倍速</button>
+            <button type="button" class="btn secondary fs-speed-btn fs-only" id="fsSpeedBtn" title="再生速度" aria-label="再生速度">等速</button>
           </div>
 
           <!-- シークバー: つまみの上の時刻バッジ + 太めのトリムバー -->
@@ -1342,13 +1403,13 @@
       <div class="card">
         <h2>ファイル名のルール</h2>
         <div style="font-size:13px; color:var(--text-dim); line-height:1.8;">
-          元の動画ファイル名 + 連番（動画ごとに自動採番）<br>
+          動画の撮影日時（年月日時分）+ 連番（動画ごとに自動採番）<br>
           「Nice」「Fun」で保存した場合は末尾にボタン名が付きます。<br>
-          例：match0812_0001.mp4 / match0812_0002_Nice.mp4
+          例：202609061530_0001.mp4 / 202609061530_0002_Nice.mp4
         </div>
       </div>
       <div class="card" style="text-align:center;">
-        <div style="font-size:11px; color:var(--text-dim);">バージョン: v2026-09-07 20:48</div>
+        <div style="font-size:11px; color:var(--text-dim);">バージョン: v2026-12-04 13:50</div>
       </div>
     </section>
 
@@ -1664,8 +1725,11 @@
     pv.src = state.videoURL;
     pv.onloadedmetadata = () => {
       try { pv.currentTime = savedTime; } catch (e) {}
+      applyPreviewRate(); // [v18] 念のため読み込み後にも速度を再適用
     };
     pv.load();
+    // [v18] load()でplaybackRateがdefaultPlaybackRateに戻るため、設定中の速度を再適用する
+    applyPreviewRate();
   }
 
   /* =========================================================
@@ -1697,7 +1761,7 @@
     pv.pause();
     pv.src = state.videoURL;
     pv.muted = false;
-    pv.playbackRate = is2xSpeed ? 2 : 1;
+    applyPreviewRate(); // [v18] 設定中の再生速度を引き継ぐ
 
     pv.onloadedmetadata = () => {
       state.duration = pv.duration || 0;
@@ -2045,7 +2109,7 @@
   const playPauseBtn = $("playPauseBtn");
   const speedBtn = $("speedBtn");
   const fsSpeedBtn = $("fsSpeedBtn");
-  let is2xSpeed = false;
+  const speedMenu = $("speedMenu");
 
   function updatePlayPauseLabel() {
     playPauseBtn.textContent = previewVideo.paused ? "▶ 再生" : "⏸ 停止";
@@ -2062,17 +2126,86 @@
   previewVideo.addEventListener("pause", updatePlayPauseLabel);
   previewVideo.addEventListener("ended", updatePlayPauseLabel);
 
-  speedBtn.addEventListener("click", () => {
-    is2xSpeed = !is2xSpeed;
-    previewVideo.playbackRate = is2xSpeed ? 2 : 1;
-    // ON/OFFは動画プレビュー右下の丸いアイコンボタン、および全画面表示中は
-    // 再生ボタン行右端のfsSpeedBtnのハイライト(active-toggle)で示す
-    speedBtn.classList.toggle("active-toggle", is2xSpeed);
-    fsSpeedBtn.classList.toggle("active-toggle", is2xSpeed);
+  /* ---- [v18] 再生速度（旧2倍速ボタンを置き換え）----
+   * 設定した速度はプレビューの再生だけでなく、保存（クリップ抽出）にも使われる。
+   * 動画右下のspeedBtn（全画面時は再生ボタン行右端のfsSpeedBtn）を押すと、
+   * 動画中央に速度の選択メニュー（#speedMenu）が開く。 */
+  const SPEED_OPTIONS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2];
+  let playbackSpeed = 1;
+
+  function speedLabelText(r) {
+    return r === 1 ? "等速" : r + "倍速";
+  }
+
+  // video.load()（src変更含む）でplaybackRateはdefaultPlaybackRateに戻るため、両方に設定する
+  function applyPreviewRate() {
+    try {
+      previewVideo.defaultPlaybackRate = playbackSpeed;
+      previewVideo.playbackRate = playbackSpeed;
+    } catch (e) { /* 無視 */ }
+  }
+
+  function setPlaybackSpeed(r) {
+    playbackSpeed = r;
+    applyPreviewRate();
+    const label = speedLabelText(r);
+    speedBtn.textContent = label;
+    fsSpeedBtn.textContent = label;
+    // 等速以外のときはボタンをハイライト（active-toggle）して、速度が変わっていることを示す
+    speedBtn.classList.toggle("active-toggle", r !== 1);
+    fsSpeedBtn.classList.toggle("active-toggle", r !== 1);
+    speedMenu.querySelectorAll(".speed-opt").forEach((b) => {
+      b.classList.toggle("selected", Number(b.dataset.rate) === r);
+    });
+  }
+
+  function buildSpeedMenu() {
+    speedMenu.innerHTML = "";
+    const title = document.createElement("div");
+    title.className = "speed-menu-title";
+    title.textContent = "再生速度";
+    speedMenu.appendChild(title);
+    SPEED_OPTIONS.forEach((r) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "speed-opt";
+      b.dataset.rate = String(r);
+      b.setAttribute("role", "menuitemradio");
+      b.textContent = speedLabelText(r);
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        setPlaybackSpeed(r);
+        closeSpeedMenu();
+        flashScrubBadge("再生速度: " + speedLabelText(r));
+      });
+      speedMenu.appendChild(b);
+    });
+    const note = document.createElement("div");
+    note.className = "speed-menu-note";
+    note.textContent = "保存する動画もこの速度になります";
+    speedMenu.appendChild(note);
+  }
+
+  function openSpeedMenu() { speedMenu.classList.add("show"); }
+  function closeSpeedMenu() { speedMenu.classList.remove("show"); }
+
+  buildSpeedMenu();
+  setPlaybackSpeed(1);
+
+  speedBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (speedMenu.classList.contains("show")) closeSpeedMenu();
+    else openSpeedMenu();
   });
-  // 全画面表示専用の2倍速ボタン（再生ボタン行の右端）。既存のspeedBtnへの
+  // 全画面表示専用の速度ボタン（再生ボタン行の右端）。既存のspeedBtnへの
   // クリック委譲で同じロジックをそのまま使う（通常表示では.fs-onlyにより非表示）
-  fsSpeedBtn.addEventListener("click", () => speedBtn.click());
+  fsSpeedBtn.addEventListener("click", (e) => { e.stopPropagation(); speedBtn.click(); });
+  // メニューの外をタップしたら閉じる
+  document.addEventListener("pointerdown", (e) => {
+    if (!speedMenu.classList.contains("show")) return;
+    if (speedMenu.contains(e.target) || speedBtn.contains(e.target) || fsSpeedBtn.contains(e.target)) return;
+    closeSpeedMenu();
+  });
 
   /* =========================================================
    *  全画面表示モード（v2: 動画を実際に画面いっぱいに表示し、
@@ -2786,10 +2919,13 @@
     return e;
   }
 
-  function extractClip(start, end, onProgress, cancelToken) {
+  // [v18] rate: 書き出す再生速度（1=等速, 2=2倍速, 0.5=0.5倍速 など）。
+  // 抽出用videoをこの速度で再生しながら録画するので、出力動画の長さは (end-start)/rate になる。
+  function extractClip(start, end, onProgress, cancelToken, rate) {
     return new Promise((resolve, reject) => {
       const dur = end - start;
       if (dur <= 0) { reject(new Error("終了位置は開始位置より後にしてください")); return; }
+      if (!(rate > 0)) rate = 1;
 
       const ev = $("extractVideo");
       ev.pause();
@@ -2814,6 +2950,10 @@
 
           let wasCancelled = false;
           const stopped = new Promise((res) => { rec.onstop = res; });
+          // [v18] 設定した速度で再生しながら録画する（録画は実時間で記録されるため、
+          // 出力動画はそのまま早送り／スローの動画になる）
+          ev.defaultPlaybackRate = rate;
+          ev.playbackRate = rate;
           rec.start(200);
           await ev.play();
 
@@ -2822,7 +2962,8 @@
           // 停止が起きる）ことがあるため、経過時間(壁時計)だけで早期に打ち切らない。
           // 打ち切りは「実際に end まで再生が進んだか」を主な基準にし、
           // 経過時間の上限はあくまで“完全に固まった場合”の保険として大きめに取る。
-          const MAX_ELAPSED = dur * 4 + 10;
+          // [v18] 実際にかかる時間は dur/rate なので、速度で割って計算する
+          const MAX_ELAPSED = (dur / rate) * 4 + 10;
           const tick = () => {
             if (cancelToken && cancelToken.cancelled) {
               wasCancelled = true;
@@ -2831,7 +2972,8 @@
               return;
             }
             const elapsed = (performance.now() - startWall) / 1000;
-            if (onProgress) onProgress(Math.min(1, elapsed / dur));
+            // [v18] 進捗は壁時計ではなく実際の再生位置から計算（速度によらず正しい％になる）
+            if (onProgress) onProgress(Math.max(0, Math.min(1, (ev.currentTime - start) / dur)));
             if (ev.currentTime >= end - 0.05 || ev.ended) {
               ev.pause();
               rec.stop();
@@ -2954,27 +3096,34 @@
     }
     const dur = state.endTime - state.startTime;
     if (dur <= 0.05) { toast("開始位置と終了位置を正しく設定してください"); return; }
-    if (dur > 300) {
-      const proceed = confirm("切り出し範囲が" + dur.toFixed(0) + "秒あります。抽出にほぼ同じ時間がかかりますが続けますか？");
+    // [v18] 設定中の再生速度で書き出す。出力動画の長さ・抽出にかかる時間は dur/rate
+    const rate = playbackSpeed;
+    const outDur = dur / rate;
+    const speedNote = rate === 1 ? "" : "・" + speedLabelText(rate);
+    if (outDur > 300) {
+      const proceed = confirm("書き出す動画が" + outDur.toFixed(0) + "秒になります（" + speedLabelText(rate) + "）。抽出にほぼ同じ時間がかかりますが続けますか？");
       if (!proceed) return;
     }
 
     previewVideo.pause();
+    closeSpeedMenu();
     const cancelToken = { cancelled: false };
     activeExtractCancelToken = cancelToken;
-    setBusy(true, "抽出中...", "0% (" + dur.toFixed(1) + "秒分)");
+    const subText = (p) => Math.round(p * 100) + "% (" + dur.toFixed(1) + "秒分" + speedNote + " → " + outDur.toFixed(1) + "秒の動画)";
+    setBusy(true, "抽出中...", subText(0));
     document.querySelectorAll("#view-clip .btn").forEach((b) => (b.disabled = true));
 
     try {
       const { blob, ext } = await extractClip(state.startTime, state.endTime, (p) => {
         setProgress(p);
-        $("busySub").textContent = Math.round(p * 100) + "% (" + dur.toFixed(1) + "秒分)";
-      }, cancelToken);
+        $("busySub").textContent = subText(p);
+      }, cancelToken, rate);
       // [v17] ファイル名ではなく撮影日時ベースのベース名を使う（フォトピッカー
       // 経由の意味のない数字名に依存しないため）。loadVideoFile()で動画を
       // 読み込んだ時点で解決を開始しているので、実際にはほぼ待たされない。
       const base = (await state.baseNamePromise) || sanitizeBase(state.currentFile.name);
       const seq = nextSeq(base);
+      // [v18] ファイル名に速度情報は付けない（速度に関係なく従来どおりの命名）
       const filename = buildFilename(base, seq, suffix, ext);
       const result = await saveBlob(blob, filename);
 
