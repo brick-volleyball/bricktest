@@ -6,7 +6,7 @@
 <title>BRICK 動画クリッパー</title>
 <!-- ============================================================
      BRICK 動画クリッパー
-     最終更新日時: 2026-12-04 13:50 JST
+     最終更新日時: 2026-12-07 14:25 JST
      ------------------------------------------------------------
      2026-08-22: Firebase Auth + Firestoreによるサポーター登録確認の
      ガードを追加。未ログイン/未登録のユーザーは自動的に
@@ -628,6 +628,34 @@
      ・全画面時のスペーサー（#stepRowSpacer）は、速度ボタンの表示幅が速度によって
        変わっても再生ボタン群の中央ぞろいが崩れないよう、速度ボタンとスペーサーの
        双方に同じ最小幅（.fs-speed-btn）を指定した。
+
+     2026-12-07: 通常表示（縦向き）の全画面ボタンを右上の端へ移動（v19）。
+     ・ユーザーから「(3)全画面ボタンを右上の端へ」との要望。これまで通常表示では
+       動画の左下、全画面表示では右上の端と、表示によって位置が違っていた。
+     ・#fullscreenBtn から overlay-icon-btn-bottom / overlay-icon-btn-left クラスを外し、
+       .overlay-icon-btn の既定位置（右上の端）に置くようにした。もともと右上の端に
+       あった「動画を選び直す」（#reselectBtn）は、その左隣（right:48px）へずらした。
+       これで通常表示・全画面表示とも「右上の端＝全画面、その左隣＝選び直す」で統一された。
+     ・全画面表示中の位置指定（.fs-mode #fullscreenBtn / .fs-mode #reselectBtn）は
+       変更していない。左下は空きになった。
+
+     2026-12-07: 「動画を選び直す」ボタンのアイコンを変更（v20）。
+     ・従来の回転矢印アイコンは「更新」「読み込み直し」に見えやすく、動画を選び直す
+       ボタンだと直感的に分かりにくかったため、候補（開いたフォルダ／ビデオカメラ＋／
+       フィルム／写真と動画／ファイル＋上矢印／入れ替え矢印 等）を提示し、ユーザーの
+       選択により「ビデオカメラ＋」（Tablerアイコンのvideo-plusと同じ形）に変更した。
+     ・#reselectBtn 内のSVGを差し替えただけで、位置・大きさ・クリック時の動作は変更なし。
+
+     2026-12-07: 全画面表示のシークバーを太く・操作しやすく変更（v21）。
+     ・「シークバーが細すぎて、指でなぞっても反応しづらい」との指摘。全画面表示の
+       シークバーは見た目7px・指が反応する範囲14pxしかなかった。ボタン配置を大きく
+       変えない3案を提示し、ユーザーの選択により案2（中太＋丸つまみ）を採用した。
+     ・指が反応する範囲を40pxに拡大し、見た目のバーは12pxに（::beforeで中央に描画）。
+       再生位置には白い丸つまみ（18px）を表示。開始/終了の帯・つまみは従来どおり。
+     ・再生ボタン行との間隔を詰め、下部パネルの高さの増加は約16pxに抑えた。
+       ボタンの並び・大きさは変更なし。通常表示（縦向き）のシークバーも変更なし。
+     ・CSSのみの変更（JS・DOM構造の変更なし）。シークバーの操作は従来どおり
+       全画面中は再生位置のシークのみ。
      ============================================================ -->
 <style>
   :root {
@@ -763,6 +791,11 @@
   .overlay-icon-btn-bottom { top: auto; bottom: 8px; }
   .overlay-icon-btn-left { left: 8px; right: auto; }
   .overlay-icon-btn.active-toggle { background: var(--accent); border-color: var(--accent); color: #fff; }
+  /* [v19] 通常表示でも全画面ボタン（#fullscreenBtn）を右上の端（top:8px; right:8px＝
+     .overlay-icon-btnの既定位置）に置き、動画を選び直すボタンはその左隣へずらす。
+     全画面表示中の配置（右上の端＝全画面終了、その左隣＝選び直す）と同じ並びになる。
+     全画面表示中は .fs-mode #reselectBtn / #fullscreenBtn の指定が優先される */
+  #reselectBtn { right: 48px; }
 
   /* [v18] 再生速度ボタン（旧2倍速ボタン）。現在の速度を文字で表示するため横長のピル型にする */
   #speedBtn {
@@ -887,8 +920,11 @@
     background: transparent; border: none; padding: 0; margin: 10px 0 0;
   }
   #fsControlPanel .card h2 { display: none; } /* 「保存」ラベルは全画面時は不要 */
-  #fsControlPanel .seek-block { margin-top: 0; height: 14px; }
-  #fsControlPanel .step-row { margin-top: 10px; }
+  /* [v21] シークバーの指が反応する範囲を40pxに拡大（見た目のバーは12px、下記参照）。
+     バーの上下に14pxずつ透明な余白があるため、再生ボタン行との間隔は0にして
+     パネル全体の高さの増加を抑えている（14+10px → 40+0px） */
+  #fsControlPanel .seek-block { margin-top: 0; height: 40px; }
+  #fsControlPanel .step-row { margin-top: 0; }
   #fsControlPanel .time-badge { display: none; } /* 帯を薄い線に簡略化する分、数値バッジは省略 */
 
   /* 全画面表示（#fsControlPanel）でのみ「開始位置/終了位置/A-Bループ/解除」の
@@ -943,13 +979,34 @@
      つまみ・再生位置線・開始終了の可動域(緑〜オレンジのグラデーション帯)は
      そのまま残しつつ、バー自体をごく薄く・細く（40px→7px）した。
      ミニマップ（ズーム時のみ表示される下端の帯）は全画面時は表示しない。 */
+  /* [v21] 「細すぎて指でなぞっても反応しづらい」との指摘を受け、案2（中太＋丸つまみ）に変更。
+     ・#rangeWrap（.trim-bar、ポインター操作を受ける要素そのもの）を高さ40pxの透明な
+       タッチ領域にし、見た目のバー（12px）は ::before で中央に描く。
+       見た目と指が反応する範囲を分けることで、バーを太くしすぎずに操作しやすくしている。
+     ・開始/終了の帯・つまみ・再生位置の線は、見た目のバーと同じ上下14pxの位置に収める。
+     ・再生位置には白い丸つまみ（18px）を表示する。既存の#rangePlayheadTip（通常表示では
+       三角形の印）を全画面時だけ丸に変えて流用しており、位置・表示/非表示はJS側の
+       updatePlayhead()がそのまま制御する（JSの変更なし）。
+     ・丸つまみが両端ではみ出して切れないよう、全画面時はoverflowをvisibleにした
+       （範囲外の要素はJS側で非表示・クランプ済みのため、はみ出しは起きない）。 */
   #fsControlPanel .trim-bar {
-    top: 4px; height: 7px; border-radius: 4px;
-    background: rgba(255,255,255,.1); border-color: transparent; box-shadow: none;
+    top: 0; height: 40px; border-radius: 0; overflow: visible;
+    background: transparent; border-color: transparent; box-shadow: none;
   }
-  #fsControlPanel .trim-handle { bottom: 0; width: 6px; margin-left: -3px; border-radius: 3px; }
+  #fsControlPanel .trim-bar::before {
+    content: ""; position: absolute; left: 0; right: 0; top: 14px; height: 12px;
+    background: rgba(255,255,255,.16); border-radius: 6px; pointer-events: none;
+    box-shadow: 0 1px 6px rgba(0,0,0,.45);
+  }
+  #fsControlPanel .trim-selection { top: 14px; bottom: 14px; border-radius: 2px; }
+  #fsControlPanel .trim-handle { top: 14px; bottom: 14px; width: 6px; margin-left: -3px; border-radius: 3px; }
   #fsControlPanel .trim-handle::after { height: 6px; }
-  #fsControlPanel .trim-playhead { bottom: 0; }
+  #fsControlPanel .trim-playhead { top: 14px; bottom: 14px; }
+  #fsControlPanel .trim-playhead-tip {
+    top: 50%; width: 18px; height: 18px; margin-left: -9px; margin-top: -9px;
+    border: none; border-radius: 50%; background: #fff; z-index: 4;
+    box-shadow: 0 1px 6px rgba(0,0,0,.6);
+  }
   #fsControlPanel .trim-minimap { display: none !important; }
 
   /* 再生ボタンは行いっぱいに伸びる巨大なピルにせず、他のアイコンボタンと
@@ -1243,13 +1300,14 @@
             <div class="range-badge" id="rangeBadge">✂ ここが切り取り範囲です</div>
             <div class="scrub-badge" id="scrubBadge"></div>
             <button type="button" class="overlay-icon-btn" id="reselectBtn" title="動画を選び直す" aria-label="動画を選び直す">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 15.3-6.4L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15.3 6.4L3 16"/><path d="M3 21v-5h5"/></svg>
+              <!-- [v20] 「更新」に見えやすい回転矢印から、「動画を選ぶ」と伝わるビデオカメラ＋に変更 -->
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 10l4.553-2.276A1 1 0 0 1 21 8.618v6.764a1 1 0 0 1-1.447.894L15 14v-4z"/><rect x="3" y="6" width="12" height="12" rx="2"/><path d="M7 12h4"/><path d="M9 10v4"/></svg>
             </button>
             <!-- [v18] 再生速度ボタン（旧2倍速ボタン）。押すと#speedMenuが開く -->
             <button type="button" class="overlay-icon-btn overlay-icon-btn-bottom" id="speedBtn" title="再生速度" aria-label="再生速度" aria-haspopup="true">等速</button>
             <!-- [v18] 再生速度の選択メニュー（中身はJSで生成） -->
             <div class="speed-menu" id="speedMenu" role="menu" aria-label="再生速度"></div>
-            <button type="button" class="overlay-icon-btn overlay-icon-btn-bottom overlay-icon-btn-left" id="fullscreenBtn" title="全画面表示" aria-label="全画面表示">
+            <button type="button" class="overlay-icon-btn" id="fullscreenBtn" title="全画面表示" aria-label="全画面表示">
               <svg class="ic-expand" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
               <svg class="ic-compress" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v3a2 2 0 0 1-2 2H4"/><path d="M15 3v3a2 2 0 0 0 2 2h3"/><path d="M9 21v-3a2 2 0 0 0-2-2H4"/><path d="M15 21v-3a2 2 0 0 1 2-2h3"/></svg>
             </button>
@@ -1409,7 +1467,7 @@
         </div>
       </div>
       <div class="card" style="text-align:center;">
-        <div style="font-size:11px; color:var(--text-dim);">バージョン: v2026-12-04 13:50</div>
+        <div style="font-size:11px; color:var(--text-dim);">バージョン: v2026-12-07 14:25</div>
       </div>
     </section>
 
